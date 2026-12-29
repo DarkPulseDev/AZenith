@@ -23,9 +23,19 @@ pub fn chmod(path: &str, mode: u32) -> bool {
     if let Ok(metadata) = fs::metadata(path) {
         let mut perms = metadata.permissions();
         perms.set_mode(mode);
-        return fs::set_permissions(path, perms).is_ok();
+        match fs::set_permissions(path, perms) {
+            Ok(()) => true,
+            Err(e) => {
+                log_debug(
+                    "prop",
+                    &format!("chmod failed path={} mode={:04o} errno={} {}", path, mode, e.raw_os_error().unwrap_or(-1), e),
+                );
+                false
+            }
+        }
+    } else {
+        false
     }
-    false
 }
 
 pub fn write_unlock_core(value: &str, path_str: &str, lock: bool) {
@@ -47,8 +57,11 @@ pub fn write_unlock_core(value: &str, path_str: &str, lock: bool) {
 
     let val_with_newline = format!("{}\n", value);
 
-    if fs::write(path, val_with_newline).is_err() {
-        log_warn("prop", &format!("write failed path=/{} reason=permission_denied", pathname));
+    if let Err(e) = fs::write(path, val_with_newline) {
+        log_warn(
+            "prop",
+            &format!("write failed path=/{} errno={} {}", pathname, e.raw_os_error().unwrap_or(-1), e),
+        );
         // Do not re-lock on failure: the chmod above already succeeded, so the
         // node stays writable for the kernel/userspace instead of being frozen.
         return;
