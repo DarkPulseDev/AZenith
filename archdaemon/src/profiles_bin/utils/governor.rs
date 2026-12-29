@@ -25,7 +25,10 @@ pub fn setgov(gov: &str) {
     if let Ok(paths) = glob::glob("/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor") {
         for path in paths.flatten() {
             let p_str = path.to_str().unwrap();
-            chmod(p_str, 0o644);
+            if !chmod(p_str, 0o644) {
+                // Node is read-only on this kernel; skip instead of spamming.
+                continue;
+            }
             let _ = fs::write(p_str, gov);
             chmod(p_str, 0o444);
         }

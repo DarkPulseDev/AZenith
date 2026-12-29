@@ -19,12 +19,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-pub fn chmod(path: &str, mode: u32) {
+pub fn chmod(path: &str, mode: u32) -> bool {
     if let Ok(metadata) = fs::metadata(path) {
         let mut perms = metadata.permissions();
         perms.set_mode(mode);
-        let _ = fs::set_permissions(path, perms);
+        return fs::set_permissions(path, perms).is_ok();
     }
+    false
 }
 
 pub fn write_unlock_core(value: &str, path_str: &str, lock: bool) {
@@ -35,13 +36,21 @@ pub fn write_unlock_core(value: &str, path_str: &str, lock: bool) {
 
     if !path.exists() { return; }
 
-    chmod(path_str, 0o644);
+    // chmod may silently fail on nodes that the kernel keeps read-only (e.g.
+    // scaling_governor on some Qualcomm kernels). In that case there is no
+    // point attempting the write: it would only spam permission_denied. Skip
+    // quietly instead of leaving the node locked in a half-applied state.
+    if !chmod(path_str, 0o644) {
+        log_debug("prop", &format!("skip path=/{} reason=read_only_node", pathname));
+        return;
+    }
 
     let val_with_newline = format!("{}\n", value);
-    
+
     if fs::write(path, val_with_newline).is_err() {
         log_warn("prop", &format!("write failed path=/{} reason=permission_denied", pathname));
-        if lock { chmod(path_str, 0o444); }
+        // Do not re-lock on failure: the chmod above already succeeded, so the
+        // node stays writable for the kernel/userspace instead of being frozen.
         return;
     }
 
